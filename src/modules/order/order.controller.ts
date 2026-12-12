@@ -1,126 +1,26 @@
-import { FastifyRequest, FastifyReply } from "fastify";
-import { OrderCreateType, PlaceOrderType, placeOrderSchema } from "../../validators/order.schema.js";
-import { ApiError } from "../../utils/ApiError.js";
-import { placeOrderService, getMyOrdersService, deleteOrderByIdService, getOrderBookService } from "./order.service.js";
+import type { FastifyRequest, FastifyReply } from "fastify";
+import { z } from "zod";
+import { placeOrderSchema } from "../../validators/order.schema.js";
 import { ApiResponse } from "../../utils/ApiResponse.js";
-
-const placeOrder = async (
-    req: FastifyRequest<{ Body: PlaceOrderType }>,
-    reply: FastifyReply
-) => {
-    const parsed = placeOrderSchema.safeParse(req.body);
-
-    if (!parsed.success) {
-        return reply
-            .status(400)
-            .send(new ApiError(
-                400,
-                "wrong format",
-                parsed.error.flatten().fieldErrors
-            ));
-    }
-
-    const data = parsed.data;
-    if (!req.user?.userId) {
-        throw new ApiError(401, "you are Unauthorized");
-    }
-    const userId = req.user.userId;
-
-    const order = await placeOrderService({
-        ...data,
-        userId
-    } as OrderCreateType);
-
-    if (!order) {
-        throw new ApiError(
-            500,
-            "error while creating order"
-        )
-    }
-
-    return reply
-        .status(201)
-        .send(new ApiResponse(
-            201,
-            { order },
-            "order created successfully"
-        ))
-
+import { placeOrderService, getMyOrdersService, deleteOrderByIdService, getOrderBookService } from "./order.service.js";
+export async function placeOrder(req: FastifyRequest, reply: FastifyReply) {
+  const data = placeOrderSchema.parse(req.body);
+  const key = z.string().uuid().parse(req.headers["idempotency-key"]);
+  const order = await placeOrderService({ ...data, userId: req.user.userId, filledQuantity: 0, status: "OPEN" }, key);
+  return reply.code(201).send(new ApiResponse(201, { order }, "Order submitted"));
 }
-
-const getMyOrders = async (
-    req: FastifyRequest,
-    rep: FastifyReply
-) => {
-    const userId = req.user.userId;
-    if(!userId){
-        throw new ApiError(400, "unauthenticated")
-    }
-
-    const orders = await getMyOrdersService(userId);
-
-    return rep
-        .status(200)
-        .send(new ApiResponse(
-            200,
-            {orders},
-            "orders fetched successfully"
-        ));
+export async function getMyOrders(req: FastifyRequest) {
+  const query = z.object({ page: z.coerce.number().int().min(1).max(10000).default(1),
+    status: z.enum(["OPEN", "PARTIAL", "FILLED", "CANCELLED"]).optional() }).parse(req.query);
+  const orders = await getMyOrdersService(req.user.userId, query.page, query.status);
+  return new ApiResponse(200, { orders: orders.slice(0, 50), page: query.page, hasMore: orders.length > 50 });
 }
-
-const deleteOrderById = async (
-    req: FastifyRequest,
-    rep: FastifyReply
-) => {
-    const userId = req.user.userId;
-    if(!userId){
-        throw new ApiError(400, "unauthenticated")
-    }
-
-    try {
-        const {orderId} = req.params as any;
-        await deleteOrderByIdService(orderId, userId);
-    
-    
-        return rep
-            .status(200)
-            .send(new ApiResponse(
-                200,
-                {},
-                "orders deleted successfully"
-            ));
-    } catch (error) {
-        return rep
-            .status(500)
-            .send(new ApiResponse(
-                500,
-                {},
-                "orders delete error"
-            ));
-    }
+export async function deleteOrderById(req: FastifyRequest) {
+  const { orderId } = z.object({ orderId: z.string().uuid() }).parse(req.params);
+  await deleteOrderByIdService(orderId, req.user.userId);
+  return new ApiResponse(200, {}, "Order cancelled");
 }
-
-const getOrderBook = async (
-    req: FastifyRequest,
-    rep: FastifyReply
-) => {
-    const {ticker} = req.params as any;
-
-    const orderBook = await getOrderBookService(ticker);
-
-    return rep
-        .status(200)
-        .send(new ApiResponse(
-            200,
-            {orderBook},
-            "orderBook fetched successfully"
-        ));
-}
-
-
-export {
-    placeOrder,
-    getMyOrders,
-    deleteOrderById,
-    getOrderBook
+export async function getOrderBook(req: FastifyRequest) {
+  const { ticker } = z.object({ ticker: z.string().trim().toUpperCase().regex(/^[A-Z][A-Z0-9.-]{0,9}$/) }).parse(req.params);
+  return new ApiResponse(200, { orderBook: await getOrderBookService(ticker) });
 }

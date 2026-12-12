@@ -1,112 +1,68 @@
+import { registerQuoteExecution } from "./modules/matchEngine/quoteExecution.js";
 import Fastify from "fastify";
-import jwt from "@fastify/jwt";
 import cors from "@fastify/cors";
-import fastifyCookie from "@fastify/cookie";
-import { env } from "./config/env.js";
-import authenticatePlugin from "./plugins/authenticate.js";
+import cookie from "@fastify/cookie";
 import websocket from "@fastify/websocket";
-import { marketWs } from "./modules/market/market.ws.js";
-import fastifySwagger from '@fastify/swagger';
-import fastifySwaggerUi from '@fastify/swagger-ui'
+import swagger from "@fastify/swagger";
+import swaggerUi from "@fastify/swagger-ui";
 import rateLimit from "@fastify/rate-limit";
-
-
-
-const app = Fastify({ logger: true });
-app.register(fastifySwagger, {
-  openapi: {
-    info: {
-      title: 'Trading Platform API',
-      description: 'A comprehensive trading platform API with authentication, order management, portfolio tracking, real-time market data, and AI-powered chatbot assistance',
-      version: '1.0.0',
-      contact: {
-        name: 'API Support',
-        email: 'support@tradingplatform.com'
-      }
-    },
-    servers: [
-      { url: 'http://localhost:4000', description: 'Development server' }
-    ],
-    tags: [
-      { name: 'Authentication', description: 'User registration and login endpoints' },
-      { name: 'Orders', description: 'Order placement, management, and order book endpoints' },
-      { name: 'Portfolio', description: 'Portfolio and holdings management endpoints' },
-      { name: 'Market', description: 'Market data and real-time pricing endpoints' },
-      { name: 'Chatbot', description: 'AI-powered trading assistant endpoints' }
-    ],
-    components: {
-      securitySchemes: {
-        bearerAuth: {
-          type: 'http',
-          scheme: 'bearer',
-          bearerFormat: 'JWT',
-          description: 'Enter your JWT access token'
-        }
-      }
-    }
-  }
-});
-app.register(fastifySwaggerUi, {
-  routePrefix: '/documentation',
-  uiConfig: {
-    docExpansion: 'list',
-    deepLinking: true,
-    persistAuthorization: true
-  },
-  uiHooks: {
-    onRequest: function (request, reply, next) { next() },
-    preHandler: function (request, reply, next) { next() }
-  },
-  staticCSP: true,
-  transformStaticCSP: (header) => header
-});
-
-app.register(cors, {
-  origin: (origin, cb) => cb(null, true),
-  credentials: true,
-});
-app.register(rateLimit, {
-  max: 100,
-  timeWindow: "1 minute",
-});
-
-app.register(fastifyCookie);
-app.register(websocket);
-app.register(marketWs);
-
-app.register(jwt, {
-  secret: env.ACCESS_TOKEN_SECRET,
-  cookie: {
-    cookieName: "accessToken",
-    signed: false
-  },
-  sign: {
-    expiresIn: env.ACCESS_TOKEN_EXPIRY
-  }
-});
-
-
-
-app.register(authenticatePlugin);
-
-
-//routes import
-import { basicRoutes } from "./config/basicRoutes.js";
+import { ZodError } from "zod";
+import { Prisma } from "./generated/prisma/index.js";
+import { allowedOrigins, env } from "./config/env.js";
+import { ApiError } from "./utils/ApiError.js";
+import authenticate from "./plugins/authenticate.js";
 import authRoutes from "./modules/auth/auth.route.js";
 import orderRoutes from "./modules/order/order.route.js";
 import portfolioRoutes from "./modules/portfolio/portfolio.route.js";
 import marketRoutes from "./modules/market/market.routes.js";
-import chatbotRoutes from "./modules/chatbot/chatbot.route.js"
+import chatbotRoutes from "./modules/chatbot/chatbot.route.js";
+import { marketWs } from "./modules/market/market.ws.js";
+import { basicRoutes } from "./config/basicRoutes.js";
 
-
-//routes use
-app.register(basicRoutes, {prefix: ""});
-app.register(authRoutes, { prefix: "/api/v1/auth" });
-app.register(orderRoutes, { prefix: "/api/v1/order", })
-app.register(portfolioRoutes, { prefix: "/api/v1/portfolio" })
-app.register(marketRoutes, { prefix: "/api/v1/market" });
-app.register(chatbotRoutes, { prefix: "/api/v1/stocky" });
-
-
-
-export default app;
+export async function buildApp() {
+  const app = Fastify({ bodyLimit: 16384, logger: env.NODE_ENV !== "test" ? {
+    redact: ["req.headers.cookie", "req.headers.authorization", "res.headers.set-cookie"],
+  } : false });
+  app.setErrorHandler((error, req, reply) => {
+    if (error instanceof ZodError) return reply.code(400).send({ success: false,
+      message: "Please check the submitted fields.", errors: error.flatten().fieldErrors });
+    if (error instanceof ApiError) return reply.code(error.statusCode).send({ success: false,
+      message: error.message, errors: error.errors });
+    if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2002") {
+      return reply.code(409).send({ success: false, message: "This record already exists." });
+    }
+    const code = typeof error === "object" && error !== null && "statusCode" in error
+      && typeof error.statusCode === "number" ? error.statusCode : 500;
+    if (code >= 500) req.log.error({ err: error }, "Request failed");
+    return reply.code(code >= 400 && code < 500 ? code : 500).send({ success: false,
+      message: code === 429 ? "Too many requests. Please try again shortly." :
+        code >= 400 && code < 500 ? "Invalid request." : "The request could not be completed. Please try again." });
+  });
+  await app.register(cors, { origin: allowedOrigins, credentials: true,
+    allowedHeaders: ["Content-Type", "X-TradeHub-Request", "Idempotency-Key"],
+    methods: ["GET", "POST", "DELETE", "OPTIONS"] });
+  await app.register(cookie);
+  // A non-simple header plus an exact Origin allowlist prevents cross-site cookie mutations.
+  app.addHook("onRequest", async req => {
+    if (["POST", "PUT", "PATCH", "DELETE"].includes(req.method)) {
+      if (req.headers["x-tradehub-request"] !== "1" ||
+          (req.headers.origin && !allowedOrigins.includes(req.headers.origin))) {
+        throw new ApiError(403, "Request origin is not allowed.");
+      }
+    }
+  });
+  await app.register(rateLimit, { max: 180, timeWindow: "1 minute", hook: "preHandler" });
+  await app.register(swagger, { openapi: { info: { title: "TradeHub Paper Trading API", version: "2.0.0" } } });
+  await app.register(swaggerUi, { routePrefix: "/documentation" });
+  await app.register(authenticate);
+  await app.register(websocket);
+  await app.register(marketWs);
+  await app.register(basicRoutes);
+  await app.register(authRoutes, { prefix: "/api/v1/auth" });
+  await app.register(orderRoutes, { prefix: "/api/v1/order" });
+  await app.register(portfolioRoutes, { prefix: "/api/v1/portfolio" });
+  await app.register(marketRoutes, { prefix: "/api/v1/market" });
+  await app.register(chatbotRoutes, { prefix: "/api/v1/stocky" });
+  registerQuoteExecution(app);
+  return app;
+}

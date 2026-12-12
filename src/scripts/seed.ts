@@ -1,32 +1,19 @@
-import {env} from '../config/env.js'
 import { prisma } from '../db/prisma.js';
 
 const stocks = [
-    { symbol: 'AAPL', name: 'Apple Inc.', exchange: 150.25 },
-    { symbol: 'GOOGL', name: 'Alphabet Inc.', exchange: 2800.50 },
-    { symbol: 'TSLA', name: 'Tesla Inc.', exchange: 700.80 },
-    { symbol: 'AMZN', name: 'Amazon.com Inc.', exchange: 3200.00 },
-    { symbol: 'MSFT', name: 'Microsoft Corp.', exchange: 280.75 },
-    { symbol: 'NVDA', name: 'NVIDIA Corp.', exchange: 450.30 },
-    { symbol: 'META', name: 'Meta Platforms Inc.', exchange: 180.90 },
-    { symbol: 'NFLX', name: 'Netflix Inc.', exchange: 350.60 },
-    { symbol: 'BTC', name: 'Bitcoin', exchange: 42000.00 },
-    { symbol: 'ETH', name: 'Ethereum', exchange: 2200.00 },
-];
+  ['AAPL', 'Apple Inc.'], ['GOOGL', 'Alphabet Inc.'], ['TSLA', 'Tesla Inc.'],
+  ['AMZN', 'Amazon.com Inc.'], ['MSFT', 'Microsoft Corp.'], ['NVDA', 'NVIDIA Corp.'],
+  ['META', 'Meta Platforms Inc.'], ['NFLX', 'Netflix Inc.'],
+] as const;
 
-async function main() {
-    await prisma.stock.createMany({
-        data: stocks
-    });
+try {
+  await prisma.$transaction(stocks.map(([symbol, name]) => prisma.stock.upsert({
+    where: { symbol }, update: { name }, create: { symbol, name, exchange: 0 },
+  })));
+  console.info(`Seeded ${stocks.length} US stock instruments. Existing accounts were preserved.`);
+} catch (error) {
+  console.error('Instrument seeding failed:', error);
+  process.exitCode = 1;
+} finally {
+  await prisma.$disconnect();
 }
-
-// Run the seed function
-main()
-    .catch((e) => {
-        console.error('❌ Fatal seeding error:', e);
-        process.exit(1);
-    })
-    .finally(async () => {
-        console.log(`inserted initial stocks data`)
-        await prisma.$disconnect();
-    });

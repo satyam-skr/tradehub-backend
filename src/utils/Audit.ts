@@ -1,22 +1,5 @@
-import { prisma } from "../db/prisma.js";
-
-export async function auditLog(
-  userId: string | null,
-  action: string,
-  entity: string,
-  entityId: string | null,
-  metadata: any,
-  tx?: any
-) {
-  const client = tx ?? prisma;
-
-  await client.auditLog.create({
-    data: {
-      userId,
-      action,
-      entity,
-      entityId,
-      metadata
-    }
-  });
+import { Prisma } from "../generated/prisma/index.js";
+export async function auditLog(tx: Prisma.TransactionClient, userId: string, action: string,
+  entity: string, entityId: string, metadata: Prisma.InputJsonObject = {}) {
+  await tx.auditLog.create({ data: { userId, action, entity, entityId, metadata } });
 }

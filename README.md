@@ -2,12 +2,20 @@
 
 A comprehensive RESTful API for a trading platform with authentication, order management, portfolio tracking, and real-time market data.
 
+Paper execution is selected with `PAPER_EXECUTION_MODE=INTERNAL` (default) or `PAPER_EXECUTION_MODE=QUOTE`. See [execution modes](EXECUTION_MODES.md) for switching, persistence, and simulation limitations.
+
 ## 📚 API Documentation
 
 Once the server is running, access the interactive Swagger UI documentation at:
 
 ```
 http://localhost:4000/documentation
+```
+
+Complete endpoint reference is also available in:
+
+```
+API_DOCUMENTATION.md
 ```
 
 The Swagger UI provides:

@@ -2,11 +2,11 @@ import { z } from "zod"
 
 
 const BaseOrderSchema = z.object({
-    symbol: z.string().trim().min(1),
+    symbol: z.string().trim().toUpperCase().regex(/^[A-Z][A-Z0-9.-]{0,9}$/),
     side: z.enum(["BUY", "SELL"]),
     type: z.enum(["LIMIT", "MARKET"]),
     price: z.number().positive().optional(),
-    quantity: z.number().positive(),
+    quantity: z.number().int().positive().max(1000000),
 });
 
 const OrderWithPriceRules = BaseOrderSchema.superRefine((data, ctx) => {
