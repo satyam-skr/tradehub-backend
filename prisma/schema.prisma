@@ -7,6 +7,11 @@ datasource db {
   provider = "postgresql"
 }
 
+enum ExecutionMode {
+  INTERNAL
+  QUOTE
+}
+
 enum OrderSide {
   BUY
   SELL
@@ -28,6 +33,7 @@ model User {
   id            String         @id @default(uuid())
   email         String         @unique
   password      String
+  sessions      Session[]
   wallet        Wallet?
   orders        Order[]
   stockHoldings StockHolding[]
@@ -76,6 +82,7 @@ model Order {
   type           OrderType
   price          Decimal?
   quantity       Int
+  executionMode  ExecutionMode @default(INTERNAL)
   filledQuantity Int         @default(0)
   status         OrderStatus @default(OPEN)
   createdAt      DateTime    @default(now())
@@ -85,19 +92,26 @@ model Order {
 
   buyTrades  Trade[] @relation("BuyOrder")
   sellTrades Trade[] @relation("SellOrder")
+
+  @@index([userId, createdAt, id])
+  @@index([symbol, status, side, price, createdAt])
+  @@index([executionMode, status, createdAt, id])
 }
 
 model Trade {
   id          String   @id @default(uuid())
-  buyOrderId  String
-  sellOrderId String
+  buyOrderId  String?
+  sellOrderId String?
+  executionMode ExecutionMode @default(INTERNAL)
+  quoteAsOf DateTime?
+  quoteSource String?
   symbol      String
   price       Decimal
   quantity    Int
   executedAt  DateTime @default(now())
 
-  buyOrder  Order @relation("BuyOrder", fields: [buyOrderId], references: [id])
-  sellOrder Order @relation("SellOrder", fields: [sellOrderId], references: [id])
+  buyOrder  Order? @relation("BuyOrder", fields: [buyOrderId], references: [id])
+  sellOrder Order? @relation("SellOrder", fields: [sellOrderId], references: [id])
 }
 
 model AuditLog {
@@ -118,4 +132,16 @@ model IdempotencyKey {
   response  Json
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
+}
+
+model Session {
+  id        String   @id @default(uuid())
+  tokenHash String   @unique
+  userId    String
+  expiresAt DateTime
+  createdAt DateTime @default(now())
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([expiresAt])
 }
